@@ -10,25 +10,32 @@ Whisper Transcription Service - A Docker-powered audio/video transcription servi
 
 ## Commands
 
-### Build and Deploy
+### Deployment (Simplified)
 ```bash
 # Initial setup
-chmod +x configure.sh build
-./configure.sh              # Interactive mode selection (local/API)
+chmod +x deploy-api.sh deploy-local.sh
 
-# Build options
-./build                     # Standard build
+# Deploy API mode (lightweight, requires OpenAI API key)
+./deploy-api.sh
+
+# Deploy Local mode (full Whisper model, GPU optional)
+./deploy-local.sh
+
+# View logs
+docker compose logs -f                           # Local mode
+docker compose -f docker-compose.api.yml logs -f # API mode
+```
+
+### Legacy Build Options (still available)
+```bash
+# Configure and build manually
+chmod +x configure.sh build
+./configure.sh              # Interactive mode selection
+./build                     # Show help
 ./build --clean             # Clean build (removes .env)
 ./build --cleandocker       # Remove old Docker images
 ./build --deploy            # Build and deploy
 ./build --clean --deploy    # Clean build and deploy
-
-# Deploy
-docker compose up -d                              # Local mode
-docker compose -f docker-compose.api.yml up -d    # API mode
-
-# View logs
-docker compose logs -f whisper-service
 ```
 
 ### Development

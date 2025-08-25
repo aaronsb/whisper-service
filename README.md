@@ -34,7 +34,9 @@ You'll need:
 - For API mode:
   - OpenAI API key with access to the Whisper API
 
-### Detailed Installation Guide
+### Installation - Choose Your Mode
+
+The service provides two deployment scripts that automatically handle configuration and conflict management:
 
 1. **Clone this repository**:
 ```bash
@@ -42,51 +44,55 @@ git clone https://github.com/your-repo/whisper-service
 cd whisper-service
 ```
 
-2. **Make the configuration and build scripts executable**:
+2. **Make deployment scripts executable**:
 ```bash
-chmod +x configure.sh build-image.sh
+chmod +x deploy-api.sh deploy-local.sh
 ```
 
-3. **Run the configuration script** to choose between local compute or API mode:
+3. **Deploy your chosen mode**:
+
+#### Option A: Deploy API Mode (Lightweight)
 ```bash
-./configure.sh
+./deploy-api.sh
 ```
+This will:
+- Prompt for your OpenAI API key
+- Remove any existing local inference deployment
+- Build and deploy the API-based container
+- Start the service on port 9673
 
-   This interactive script will:
-   - Ask you to choose between local compute or API mode
-   - If you choose API mode, prompt you for your OpenAI API key
-   - Create a `.env` file with your configuration settings
-   - Set the appropriate environment variables
-
-4. **Build the Docker image**:
+#### Option B: Deploy Local Inference Mode (Full)
 ```bash
-./build-image.sh
+./deploy-local.sh
 ```
+This will:
+- Check for GPU availability
+- Remove any existing API deployment
+- Build and deploy the local Whisper model container
+- Start the service on port 9673
 
-   This script will:
-   - Read your configuration from the `.env` file
-   - Build the appropriate Docker image based on your selected mode
-   - Tag the image for use with Docker Compose
+### Switching Between Modes
 
-5. **Start the service**:
-```bash
-# For local mode (default)
-docker compose up -d
+The deployment scripts automatically handle conflicts:
+- Running `./deploy-api.sh` when local mode is active will remove local and install API mode
+- Running `./deploy-local.sh` when API mode is active will remove API and install local mode
+- Only one mode can run at a time on port 9673
 
-# For API mode
-docker compose -f docker-compose.api.yml up -d
-```
+### Verify Deployment
 
-6. **Verify the service is running**:
+After deployment, verify the service is running:
 ```bash
 # Check container status
-docker ps
+docker ps | grep whisper-service
 
-# Check service logs
-docker logs -f whisper-service_whisper-api_1
+# View logs (API mode)
+docker compose -f docker-compose.api.yml logs -f
+
+# View logs (Local mode)
+docker compose logs -f
 ```
 
-7. **Access the service** at http://localhost:9673
+Access the service at http://localhost:9673
 
 ### API Key Configuration
 
