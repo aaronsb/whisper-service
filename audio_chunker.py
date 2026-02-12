@@ -347,51 +347,77 @@ def process_chunks(
 def reassemble_transcriptions(results: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Combine transcriptions from multiple chunks.
-    
+    Preserves speaker labels, word-level timestamps, and word_segments.
+
     Args:
         results: List of transcription results from each chunk
-        
+
     Returns:
         Combined transcription result
     """
     logger.info(f"Reassembling transcriptions from {len(results)} chunks")
-    
-    # Initialize combined result
+
     combined_text = ""
     combined_segments = []
-    
-    # Track the current time offset for segments
+    combined_word_segments = []
+    detected_language = ""
     time_offset = 0
-    
+
     for i, result in enumerate(results):
-        # Add the text with a space separator
         if i > 0:
             combined_text += " "
-        
+
         chunk_text = result.get("text", "")
         combined_text += chunk_text
-        
-        # Process segments if available
+
+        # Capture language from first chunk that has it
+        if not detected_language and result.get("language"):
+            detected_language = result["language"]
+
+        # Adjust segment timestamps
         if "segments" in result:
-            # Adjust segment timestamps with the current offset
             for segment in result["segments"]:
                 adjusted_segment = segment.copy()
                 if "start" in adjusted_segment:
                     adjusted_segment["start"] += time_offset
                 if "end" in adjusted_segment:
                     adjusted_segment["end"] += time_offset
+                # Adjust word-level timestamps within the segment
+                if "words" in adjusted_segment:
+                    adjusted_words = []
+                    for word in adjusted_segment["words"]:
+                        adjusted_word = word.copy()
+                        if "start" in adjusted_word:
+                            adjusted_word["start"] += time_offset
+                        if "end" in adjusted_word:
+                            adjusted_word["end"] += time_offset
+                        adjusted_words.append(adjusted_word)
+                    adjusted_segment["words"] = adjusted_words
                 combined_segments.append(adjusted_segment)
-            
-            # Update time offset for the next chunk
+
             if result["segments"] and "end" in result["segments"][-1]:
                 time_offset = result["segments"][-1]["end"]
-    
-    # Create the combined result
+
+        # Adjust word_segments timestamps
+        if "word_segments" in result:
+            for word_seg in result["word_segments"]:
+                adjusted_ws = word_seg.copy()
+                if "start" in adjusted_ws:
+                    adjusted_ws["start"] += time_offset
+                if "end" in adjusted_ws:
+                    adjusted_ws["end"] += time_offset
+                combined_word_segments.append(adjusted_ws)
+
     combined_result = {
         "text": combined_text.strip(),
-        "segments": combined_segments
+        "segments": combined_segments,
     }
-    
+
+    if combined_word_segments:
+        combined_result["word_segments"] = combined_word_segments
+    if detected_language:
+        combined_result["language"] = detected_language
+
     logger.info(f"Reassembled transcription: {len(combined_text)} characters, {len(combined_segments)} segments")
     return combined_result
 
