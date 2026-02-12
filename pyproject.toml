@@ -1,0 +1,35 @@
+[project]
+name = "whisper-service"
+version = "2.0.0"
+description = "Audio transcription service with speaker diarization"
+requires-python = ">=3.10"
+
+# Core dependencies (both modes)
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+    "requests",
+]
+
+[project.optional-dependencies]
+# NOTE: PyTorch is NOT listed here — it must be installed separately
+# with the correct index URL for your GPU (CUDA or ROCm).
+# The install.sh script handles this automatically.
+
+local = [
+    "whisperx @ git+https://github.com/m-bain/whisperX.git",
+]
+api = [
+    "openai",
+]
+all = [
+    "whisper-service[local,api]",
+]
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["main", "process_audio", "audio_chunker", "process_whisper"]

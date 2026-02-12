@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # deploy-local.sh - Deploy Whisper Service in Local Inference mode
-# This script configures and deploys the full local Whisper model container
+# Uses WhisperX for transcription with optional speaker diarization
 
 # Text formatting
 BOLD='\033[1m'
@@ -20,20 +20,15 @@ echo -e "${BOLD}Whisper Service - Local Inference Deployment${NC}\n"
 
 # Function to check if API mode is running
 check_and_remove_api() {
-    # Check if API mode container is running
     if docker ps | grep -q "$SERVICE_NAME"; then
-        # Check which compose file is being used
         if docker compose -f $API_COMPOSE_FILE ps --services 2>/dev/null | grep -q "$SERVICE_NAME"; then
             echo -e "${YELLOW}Detected API mode running.${NC}"
             echo -e "${YELLOW}Removing API mode to deploy local inference mode...${NC}"
-            
-            # Stop and remove API mode
             docker compose -f $API_COMPOSE_FILE down
             echo -e "${GREEN}API mode removed successfully.${NC}\n"
         fi
     fi
-    
-    # Also check for any orphaned containers
+
     if docker ps -a | grep -q "$SERVICE_NAME"; then
         echo -e "${YELLOW}Cleaning up any remaining containers...${NC}"
         docker rm -f $(docker ps -a | grep "$SERVICE_NAME" | awk '{print $1}') 2>/dev/null
@@ -43,14 +38,12 @@ check_and_remove_api() {
 # Function to check GPU availability
 check_gpu() {
     echo -e "${BLUE}Checking for GPU availability...${NC}"
-    
-    # Check for NVIDIA GPU
+
     if command -v nvidia-smi &> /dev/null; then
         if nvidia-smi &> /dev/null; then
             echo -e "${GREEN}✓ NVIDIA GPU detected${NC}"
             nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
-            
-            # Check for nvidia-container-toolkit
+
             if docker run --rm --gpus all nvidia/cuda:11.8.0-base-ubuntu22.04 nvidia-smi &> /dev/null; then
                 echo -e "${GREEN}✓ Docker GPU support verified${NC}"
                 return 0
@@ -78,19 +71,25 @@ create_local_env() {
     echo "TRANSCRIPTION_MODE=local" >> .env
     echo "UID=$(id -u)" >> .env
     echo "GID=$(id -g)" >> .env
-    
+    echo "WHISPER_MODEL=${WHISPER_MODEL}" >> .env
+    echo "WHISPER_COMPUTE_TYPE=${WHISPER_COMPUTE_TYPE}" >> .env
+    echo "WHISPER_BATCH_SIZE=${WHISPER_BATCH_SIZE}" >> .env
+
+    if [[ -n "$HF_TOKEN" ]]; then
+        echo "HF_TOKEN=$HF_TOKEN" >> .env
+    fi
+
     echo -e "${GREEN}Local inference configuration saved to .env file.${NC}"
 }
 
 # Function to estimate resource requirements
 show_resource_requirements() {
     echo -e "\n${BOLD}Resource Requirements:${NC}"
-    echo -e "• RAM: Minimum 4GB (8GB+ recommended)"
-    echo -e "• Storage: ~10GB for model and dependencies"
-    echo -e "• CPU: Multi-core processor recommended"
-    echo -e "• GPU: Optional but highly recommended for performance"
-    
-    # Check available memory
+    echo -e "• RAM: Minimum 8GB (16GB+ recommended for large-v3)"
+    echo -e "• VRAM: ~3GB transcription, ~5GB with diarization"
+    echo -e "• Storage: ~15GB for model and dependencies"
+    echo -e "• GPU: Strongly recommended (NVIDIA with CUDA 12.1)"
+
     if command -v free &> /dev/null; then
         TOTAL_MEM=$(free -h | awk '/^Mem:/ {print $2}')
         AVAIL_MEM=$(free -h | awk '/^Mem:/ {print $7}')
@@ -98,8 +97,7 @@ show_resource_requirements() {
         echo -e "• Total Memory: $TOTAL_MEM"
         echo -e "• Available Memory: $AVAIL_MEM"
     fi
-    
-    # Check available disk space
+
     if command -v df &> /dev/null; then
         DISK_AVAIL=$(df -h . | awk 'NR==2 {print $4}')
         echo -e "• Available Disk Space: $DISK_AVAIL"
@@ -107,10 +105,10 @@ show_resource_requirements() {
 }
 
 # Main deployment process
-echo -e "${BLUE}This will deploy the Whisper Service with local inference.${NC}"
-echo -e "• Full Whisper model running locally"
-echo -e "• No API key required"
-echo -e "• Higher resource requirements"
+echo -e "${BLUE}This will deploy the Whisper Service with local inference (WhisperX).${NC}"
+echo -e "• WhisperX model running locally with word-level timestamps"
+echo -e "• Optional speaker diarization (requires HuggingFace token)"
+echo -e "• No API key required for basic transcription"
 echo -e "• GPU acceleration if available\n"
 
 # Check and remove API mode if present
@@ -122,6 +120,36 @@ GPU_AVAILABLE=$?
 
 # Show resource requirements
 show_resource_requirements
+
+# Model selection
+echo -e "\n${BOLD}Model Configuration:${NC}"
+WHISPER_MODEL=${WHISPER_MODEL:-large-v3}
+WHISPER_COMPUTE_TYPE=${WHISPER_COMPUTE_TYPE:-float16}
+WHISPER_BATCH_SIZE=${WHISPER_BATCH_SIZE:-16}
+
+echo -e "• Model: ${BOLD}${WHISPER_MODEL}${NC} (set WHISPER_MODEL env var to change)"
+echo -e "• Compute type: ${BOLD}${WHISPER_COMPUTE_TYPE}${NC}"
+echo -e "  Options: tiny, base, small, medium, large-v2, large-v3"
+
+# Diarization setup
+echo -e "\n${BOLD}Speaker Diarization (optional):${NC}"
+echo -e "Diarization identifies who spoke when in the audio."
+echo -e "It requires a HuggingFace access token with pyannote model access."
+echo -e "  1. Create token at: https://huggingface.co/settings/tokens"
+echo -e "  2. Accept terms for: pyannote/segmentation-3.0"
+echo -e "  3. Accept terms for: pyannote/speaker-diarization-3.1"
+
+if [[ -n "$HF_TOKEN" ]]; then
+    echo -e "${GREEN}✓ HF_TOKEN found in environment.${NC}"
+else
+    echo -e "\n${YELLOW}Enter your HuggingFace access token (or press Enter to skip):${NC}"
+    read -r HF_TOKEN
+    if [[ -z "$HF_TOKEN" ]]; then
+        echo -e "${YELLOW}Skipping diarization setup. You can add HF_TOKEN to .env later.${NC}"
+    else
+        echo -e "${GREEN}✓ HuggingFace token configured.${NC}"
+    fi
+fi
 
 # Confirm deployment
 echo -e "\n${YELLOW}Do you want to proceed with local inference deployment? (y/n)${NC}"
@@ -149,30 +177,30 @@ fi
 # Deploy the service
 echo -e "\n${BOLD}Deploying local inference service...${NC}"
 
-# Stop any existing local mode containers
 docker compose -f $LOCAL_COMPOSE_FILE down 2>/dev/null
 
-# Start the service
 if docker compose -f $LOCAL_COMPOSE_FILE up -d; then
     echo -e "\n${GREEN}✓ Local inference mode deployed successfully!${NC}"
     echo -e "\n${BOLD}Service Information:${NC}"
-    echo -e "• Mode: Local (using local Whisper model)"
+    echo -e "• Mode: Local (WhisperX with ${WHISPER_MODEL})"
     if [[ $GPU_AVAILABLE -eq 0 ]]; then
         echo -e "• GPU: Enabled ✓"
     else
         echo -e "• GPU: Not available (using CPU)"
     fi
+    if [[ -n "$HF_TOKEN" ]]; then
+        echo -e "• Diarization: Available ✓"
+    else
+        echo -e "• Diarization: Not configured (add HF_TOKEN to .env)"
+    fi
     echo -e "• URL: http://localhost:9673"
     echo -e "• Container: $(docker ps --format 'table {{.Names}}\t{{.Status}}' | grep $SERVICE_NAME)"
-    
-    echo -e "\n${BOLD}Performance Notes:${NC}"
-    if [[ $GPU_AVAILABLE -eq 0 ]]; then
-        echo -e "• GPU acceleration is active for faster transcription"
-    else
-        echo -e "• Running on CPU - transcription will be slower"
-        echo -e "• Consider using API mode (./deploy-api.sh) for better performance without GPU"
-    fi
-    
+
+    echo -e "\n${BOLD}Usage:${NC}"
+    echo -e "• Transcribe:  curl -X POST -F 'file=@audio.mp3' http://localhost:9673/transcribe/"
+    echo -e "• With diarize: curl -X POST -F 'file=@audio.mp3' 'http://localhost:9673/transcribe/?diarize=true'"
+    echo -e "• Check status: curl http://localhost:9673/status/{job_id}?include_transcript=true"
+
     echo -e "\n${BOLD}Next Steps:${NC}"
     echo -e "• View logs: ${BOLD}docker compose -f $LOCAL_COMPOSE_FILE logs -f${NC}"
     echo -e "• Stop service: ${BOLD}docker compose -f $LOCAL_COMPOSE_FILE down${NC}"

@@ -4,21 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Whisper Transcription Service - A Docker-powered audio/video transcription service using OpenAI's Whisper model with two operational modes:
-- **Local Compute Mode**: Runs Whisper model locally with GPU acceleration
-- **API Mode**: Uses OpenAI's Whisper API
+Whisper Transcription Service - A Docker-powered audio/video transcription service with speaker diarization support. Two operational modes:
+- **Local Compute Mode**: WhisperX with GPU acceleration, word-level timestamps, and pyannote-based diarization
+- **API Mode**: OpenAI's gpt-4o-transcribe-diarize model with built-in diarization
 
 ## Commands
 
-### Deployment (Simplified)
+### Deployment
 ```bash
-# Initial setup
 chmod +x deploy-api.sh deploy-local.sh
 
 # Deploy API mode (lightweight, requires OpenAI API key)
 ./deploy-api.sh
 
-# Deploy Local mode (full Whisper model, GPU optional)
+# Deploy Local mode (WhisperX, GPU recommended, optional HuggingFace token for diarization)
 ./deploy-local.sh
 
 # View logs
@@ -26,61 +25,73 @@ docker compose logs -f                           # Local mode
 docker compose -f docker-compose.api.yml logs -f # API mode
 ```
 
-### Legacy Build Options (still available)
+### Configuration
 ```bash
-# Configure and build manually
-chmod +x configure.sh build
-./configure.sh              # Interactive mode selection
-./build                     # Show help
-./build --clean             # Clean build (removes .env)
-./build --cleandocker       # Remove old Docker images
-./build --deploy            # Build and deploy
-./build --clean --deploy    # Clean build and deploy
+./configure.sh  # Interactive mode selection with env var generation
 ```
 
 ### Development
 ```bash
-# Stop service
 docker compose down
-
-# Rebuild after code changes
-docker compose build
-docker compose up -d
-
-# Access container shell
+docker compose build && docker compose up -d
 docker exec -it whisper-service /bin/bash
 ```
 
 ## Architecture
 
 ### Core Components
-- **main.py**: FastAPI application handling HTTP endpoints and job management
-- **process_audio.py**: Audio processing pipeline and transcription orchestration
-- **audio_chunker.py**: Intelligent chunking for large audio files (60-second chunks with 5-second overlap)
-- **process_whisper.py**: Transcript processing utilities
+- **main.py**: FastAPI application — endpoints, job management, WhisperX/OpenAI SDK integration
+- **process_audio.py**: CLI audio processing utility (mirrors main.py transcription logic)
+- **audio_chunker.py**: Silence-aware chunking for large files (both modes)
+- **process_whisper.py**: JSON-to-text converter with optional speaker labels
 
 ### Processing Pipeline
 1. File upload → validation → format detection
-2. Audio extraction (for video files) → format optimization (16kHz, mono, MP3)
-3. Chunking for large files → transcription (local/API) → result aggregation
+2. Audio extraction (video files) → format optimization (16kHz, mono, MP3)
+3. Chunking if needed → transcription → alignment (local) → diarization (optional) → result aggregation
 4. Cleanup of temporary files
 
+### Local Mode Pipeline (WhisperX)
+1. `whisperx.load_audio()` → load audio
+2. `model.transcribe()` → batched inference with faster-whisper
+3. `whisperx.align()` → word-level timestamps via wav2vec2
+4. `whisperx.assign_word_speakers()` → diarization via pyannote (optional, requires HF_TOKEN)
+
+### API Mode Pipeline (OpenAI SDK)
+1. Convert to MP3 if needed
+2. `client.audio.transcriptions.create()` with gpt-4o-transcribe-diarize
+3. `response_format="diarized_json"` + `chunking_strategy="auto"` for diarization
+
 ### Key Features
+- Speaker diarization in both modes (`?diarize=true`)
+- Word-level timestamps (local mode via WhisperX alignment)
 - Concurrent job processing with ThreadPoolExecutor
-- Real-time progress tracking for chunked files
-- Memory-efficient transcript streaming
-- Automatic audio format optimization
-- Support for: .mp3, .wav, .m4a, .mp4, .ogg, .flac, .mkv
+- Intelligent silence-aware chunking for large files
+- Configurable model size via environment variables
+- Persistent model cache volume (avoids re-downloading)
 
 ### API Endpoints
-- `POST /transcribe/`: Submit transcription job
-- `GET /status/{job_id}`: Check job status (with optional transcript)
+- `POST /transcribe/?diarize=true`: Submit transcription job (diarize optional)
+- `GET /status/{job_id}?include_transcript=true`: Check job status
 - `GET /jobs`: List all jobs
 - `DELETE /jobs/{job_id}`: Terminate a job
 - `GET /transcript/{job_id}`: Stream transcript
 - `GET /health`: Service health check
 
+### Environment Variables
+
+| Variable | Default | Mode | Description |
+|----------|---------|------|-------------|
+| `TRANSCRIPTION_MODE` | `local` | Both | `local` or `api` |
+| `WHISPER_MODEL` | `large-v3` | Local | Model size (tiny/base/small/medium/large-v2/large-v3) |
+| `WHISPER_COMPUTE_TYPE` | `float16` | Local | Precision (float16, int8) |
+| `WHISPER_BATCH_SIZE` | `16` | Local | Batch size for inference |
+| `HF_TOKEN` | (empty) | Local | HuggingFace token for diarization |
+| `OPENAI_API_KEY` | (empty) | API | OpenAI API key |
+| `OPENAI_TRANSCRIPTION_MODEL` | `gpt-4o-transcribe-diarize` | API | OpenAI model |
+
 ### Configuration
-- Environment variables in `.env` (generated by configure.sh)
+- Environment variables in `.env` (generated by deploy scripts or configure.sh)
 - GPU support configured through Docker Compose for local mode
+- Model cache persisted via `whisper-models` Docker volume
 - Non-root user execution for security

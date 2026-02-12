@@ -23,6 +23,7 @@ COPY process_whisper.py .
 # Set environment variables
 ENV TRANSCRIPTION_MODE=api
 ENV TOKENIZERS_PARALLELISM=true
+ENV OPENAI_TRANSCRIPTION_MODEL=gpt-4o-transcribe-diarize
 
 # Run as non-root user for better security
 RUN useradd -m -u 1000 whisper
